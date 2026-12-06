@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>交通手段別 CO₂排出量比較計算機</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen">
+<div class="max-w-3xl mx-auto px-4 py-8">
+  <h1 class="text-2xl font-bold text-center text-emerald-400 mb-1">交通手段別 CO₂排出量 比較計算機</h1>
+  <p class="text-center text-gray-400 text-sm mb-6">移動距離と交通手段を選択してCO₂排出量を比較・可視化</p>
+
+  <!-- Input Area -->
+  <div class="bg-gray-800 rounded-xl p-5 mb-6">
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+      <div>
+        <label for="distance" class="block text-sm text-gray-300 mb-1">移動距離 (km)</label>
+        <input type="number" id="distance" value="500" min="1" max="20000" step="1"
+          class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-emerald-500"
+          aria-label="移動距離(km)">
+      </div>
+      <div>
+        <label for="passengers" class="block text-sm text-gray-300 mb-1">搭乗人数</label>
+        <input type="number" id="passengers" value="1" min="1" max="10" step="1"
+          class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-emerald-500"
+          aria-label="搭乗人数">
+      </div>
+      <div>
+        <label class="block text-sm text-gray-300 mb-1">往復 / 片道</label>
+        <div class="flex gap-2">
+          <button onclick="setTrip('one')" id="trip-one" class="flex-1 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium transition">片道</button>
+          <button onclick="setTrip('round')" id="trip-round" class="flex-1 py-2 rounded-lg bg-gray-700 text-gray-300 text-sm transition">往復</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="mb-4">
+      <label class="block text-sm text-gray-300 mb-2">比較する交通手段（複数選択可）</label>
+      <div class="flex flex-wrap gap-2" id="transport-buttons"></div>
+    </div>
+
+    <button onclick="calculate()" class="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl transition text-base">
+      CO₂排出量を計算する
+    </button>
+  </div>
+
+  <!-- Results -->
+  <div id="results" class="hidden space-y-6">
+    <!-- Bar Chart -->
+    <div class="bg-gray-800 rounded-xl p-5">
+      <h2 class="font-semibold text-gray-300 mb-4">CO₂排出量 比較</h2>
+      <div id="bar-chart" class="space-y-3"></div>
+    </div>
+
+    <!-- Summary Cards -->
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-3" id="summary-cards"></div>
+
+    <!-- Environmental Impact -->
+    <div class="bg-gray-800 rounded-xl p-5">
+      <h2 class="font-semibold text-gray-300 mb-4">🌱 環境換算（最多排出手段との比較）</h2>
+      <div id="env-impact" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+    </div>
+
+    <!-- Detail Table -->
+    <div class="bg-gray-800 rounded-xl p-5">
+      <h2 class="font-semibold text-gray-300 mb-3">詳細データ</h2>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead>
+            <tr class="text-gray-500 border-b border-gray-700">
+              <th class="text-left py-2 pr-3">交通手段</th>
+              <th class="text-right py-2 pr-3">排出係数</th>
+              <th class="text-right py-2 pr-3">CO₂ (kg)</th>
+              <th class="text-right py-2 pr-3">植樹換算</th>
+              <th class="text-right py-2">オフセット費用</th>
+            </tr>
+          </thead>
+          <tbody id="detail-table"></tbody>
+        </table>
+      </div>
+      <p class="text-xs text-gray-600 mt-3">※ 排出係数は環境省・ICAO等の公表値を参考にした概算値です。植樹換算: 1本=25kg CO₂/年吸収。オフセット費用: ¥2,000/t-CO₂</p>
+    </div>
+
+    <!-- Saved Routes -->
+    <div class="bg-gray-800 rounded-xl p-5">
+      <div class="flex justify-between items-center mb-3">
+        <h2 class="font-semibold text-gray-300">保存した区間</h2>
+        <button onclick="saveRoute()" class="text-sm text-emerald-400 hover:text-emerald-300 transition">+ 現在の区間を保存</button>
+      </div>
+      <div id="saved-routes" class="space-y-2"></div>
+      <div id="saved-total" class="mt-3 pt-3 border-t border-gray-700 text-sm text-gray-400 hidden"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+function escapeHtml(s){
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// CO₂ emission factors (gCO2/passenger-km)
+const TRANSPORTS = [
+  { id: 'flight_economy', label: '飛行機\nエコノミー', icon: '✈️', factor: 133, color: 'bg-red-600', textColor: 'text-red-400' },
+  { id: 'flight_business', label: '飛行機\nビジネス', icon: '🛫', factor: 399, color: 'bg-red-800', textColor: 'text-red-300' },
+  { id: 'shinkansen', label: '新幹線', icon: '🚄', factor: 17, color: 'bg-blue-600', textColor: 'text-blue-400' },
+  { id: 'local_train', label: '在来線', icon: '🚃', factor: 20, color: 'bg-cyan-600', textColor: 'text-cyan-400' },
+  { id: 'car_gasoline', label: '車\nガソリン', icon: '🚗', factor: 170, color: 'bg-orange-600', textColor: 'text-orange-400' },
+  { id: 'car_ev', label: '電気自動車', icon: '⚡', factor: 42, color: 'bg-green-600', textColor: 'text-green-400' },
+  { id: 'bus', label: 'バス', icon: '🚌', factor: 51, color: 'bg-yellow-600', textColor: 'text-yellow-400' },
+  { id: 'motorcycle', label: 'バイク', icon: '🏍️', factor: 103, color: 'bg-purple-600', textColor: 'text-purple-400' },
+];
+
+let selectedTransports = new Set(['flight_economy', 'shinkansen', 'car_gasoline', 'car_ev']);
+let tripMode = 'one';
+let savedRoutes = [];
+
+function escapeHtml(s){
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function loadSaved() {
+  try { savedRoutes = JSON.parse(localStorage.getItem('co2-saved-routes') || '[]'); } catch(e) { savedRoutes = []; }
+}
+
+function saveSaved() {
+  localStorage.setItem('co2-saved-routes', JSON.stringify(savedRoutes));
+}
+
+function setTrip(mode) {
+  tripMode = mode;
+  document.getElementById('trip-one').className = `flex-1 py-2 rounded-lg text-sm font-medium transition ${mode === 'one' ? 'bg-emerald-700 text-white' : 'bg-gray-700 text-gray-300'}`;
+  document.getElementById('trip-round').className = `flex-1 py-2 rounded-lg text-sm font-medium transition ${mode === 'round' ? 'bg-emerald-700 text-white' : 'bg-gray-700 text-gray-300'}`;
+}
+
+function initButtons() {
+  const container = document.getElementById('transport-buttons');
+  container.innerHTML = TRANSPORTS.map(t =>
+    `<button onclick="toggleTransport('${escapeHtml(t.id)}')" id="tbtn-${escapeHtml(t.id)}"
+      class="px-3 py-1.5 rounded-lg text-sm transition whitespace-pre-line leading-tight ${selectedTransports.has(t.id) ? t.color + ' text-white' : 'bg-gray-700 text-gray-400 hover:bg-gray-600'}"
+      aria-label="${escapeHtml(t.label)}を${selectedTransports.has(t.id) ? '選択中' : '選択'}">
+      ${t.icon} ${escapeHtml(t.label)}
+    </button>`
+  ).join('');
+}
+
+function toggleTransport(id) {
+  if (selectedTransports.has(id)) {
+    if (selectedTransports.size <= 1) return; // keep at least 1
+    selectedTransports.delete(id);
+  } else {
+    selectedTransports.add(id);
+  }
+  initButtons();
+}
+
+function calculate() {
+  const dist = parseFloat(document.getElementById('distance').value) || 0;
+  const pax = parseInt(document.getElementById('passengers').value) || 1;
+  if (dist <= 0) { alert('距離を入力してください'); return; }
+
+  const multiplier = tripMode === 'round' ? 2 : 1;
+  const effectiveDist = dist * multiplier;
+
+  const selected = TRANSPORTS.filter(t => selectedTransports.has(t.id));
+  const results = selected.map(t => {
+    const co2_g = t.factor * effectiveDist * pax; // gCO2 (per passenger already, multiplied by pax count for group)
+    const co2_kg = co2_g / 1000;
+    return { ...t, co2_kg, co2_g };
+  }).sort((a, b) => a.co2_kg - b.co2_kg);
+
+  document.getElementById('results').classList.remove('hidden');
+
+  const maxCo2 = Math.max(...results.map(r => r.co2_kg));
+  const minCo2 = Math.min(...results.map(r => r.co2_kg));
+
+  // Bar chart
+  document.getElementById('bar-chart').innerHTML = results.map(r => {
+    const pct = maxCo2 > 0 ? (r.co2_kg / maxCo2 * 100) : 0;
+    const isMin = r.co2_kg === minCo2;
+    const isMax = r.co2_kg === maxCo2 && results.length > 1;
+    return `<div class="flex items-center gap-3">
+      <div class="w-20 text-center text-sm leading-tight">
+        <div>${r.icon}</div>
+        <div class="text-xs text-gray-400 leading-tight">${escapeHtml(r.label)}</div>
+      </div>
+      <div class="flex-1">
+        <div class="flex items-center gap-2">
+          <div class="flex-1 bg-gray-700 rounded-full h-7 overflow-hidden relative">
+            <div class="h-7 rounded-full ${r.color} transition-all flex items-center pl-2" style="width:${pct}%">
+            </div>
+            <span class="absolute left-3 top-1 text-xs text-white font-bold" style="text-shadow:0 1px 2px #000">${r.co2_kg >= 1 ? r.co2_kg.toFixed(1) + ' kg' : (r.co2_kg * 1000).toFixed(0) + ' g'}</span>
+          </div>
+          ${isMin && results.length > 1 ? '<span class="text-xs text-green-400 font-bold whitespace-nowrap">🌿 最少</span>' : ''}
+          ${isMax ? '<span class="text-xs text-red-400 font-bold whitespace-nowrap">⚠️ 最多</span>' : ''}
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+
+  // Summary cards
+  const bestResult = results[0];
+  const worstResult = results[results.length - 1];
+  const saving = worstResult.co2_kg - bestResult.co2_kg;
+  document.getElementById('summary-cards').innerHTML = [
+    { label: '最少排出', value: bestResult.icon + ' ' + bestResult.label.replace('\n', ' '), sub: (bestResult.co2_kg >= 1 ? bestResult.co2_kg.toFixed(2) + ' kg' : (bestResult.co2_kg * 1000).toFixed(0) + ' g') + ' CO₂', color: 'text-green-400' },
+    { label: '最多排出', value: worstResult.icon + ' ' + worstResult.label.replace('\n', ' '), sub: (worstResult.co2_kg >= 1 ? worstResult.co2_kg.toFixed(2) + ' kg' : (worstResult.co2_kg * 1000).toFixed(0) + ' g') + ' CO₂', color: 'text-red-400' },
+    { label: '最良⇒最悪 差分', value: saving.toFixed(2) + ' kg', sub: '削減可能CO₂', color: 'text-yellow-400' },
+    { label: '距離・人数', value: effectiveDist.toLocaleString() + ' km', sub: pax + '名 / ' + (tripMode === 'round' ? '往復' : '片道'), color: 'text-blue-400' },
+  ].map(s => `<div class="bg-gray-800 rounded-xl p-3 text-center">
+    <div class="text-xs text-gray-500 mb-1">${escapeHtml(s.label)}</div>
+    <div class="${s.color} font-bold text-sm leading-tight">${escapeHtml(s.value)}</div>
+    <div class="text-xs text-gray-500">${escapeHtml(s.sub)}</div>
+  </div>`).join('');
+
+  // Environmental impact
+  const trees25 = (co2kg) => (co2kg / 25).toFixed(1); // years for 1 tree
+  const offsetJpy = (co2kg) => Math.round(co2kg / 1000 * 2000);
+  document.getElementById('env-impact').innerHTML = results.map(r => {
+    const treesNeeded = r.co2_kg / 25; // 1 tree absorbs 25kg/year
+    const treeDisplay = treesNeeded >= 1 ? treesNeeded.toFixed(1) + '本' : (treesNeeded * 365).toFixed(0) + '日分';
+    const offsetJpy = Math.round(r.co2_kg / 1000 * 2000);
+    return `<div class="bg-gray-900 rounded-lg p-3">
+      <div class="font-medium text-sm mb-2">${r.icon} ${escapeHtml(r.label.replace('\n',' '))}</div>
+      <div class="text-xs space-y-1 text-gray-400">
+        <div>🌳 植樹換算: <span class="text-green-400 font-medium">${escapeHtml(treeDisplay)}</span>（1本=25kg CO₂/年）</div>
+        <div>💴 オフセット費用: <span class="text-yellow-400 font-medium">¥${offsetJpy.toLocaleString()}</span>（¥2,000/t-CO₂）</div>
+        <div>📊 合計: <span class="${r.color} font-medium">${r.co2_kg >= 1 ? r.co2_kg.toFixed(2) + ' kg' : (r.co2_kg * 1000).toFixed(0) + ' g'} CO₂</span></div>
+      </div>
+    </div>`;
+  }).join('');
+
+  // Detail table
+  document.getElementById('detail-table').innerHTML = results.map(r => {
+    const treesNeeded = r.co2_kg / 25;
+    return `<tr class="border-b border-gray-700 hover:bg-gray-750">
+      <td class="py-2 pr-3">${r.icon} ${escapeHtml(r.label.replace('\n',' '))}</td>
+      <td class="text-right py-2 pr-3 text-gray-400">${r.factor} g/pkm</td>
+      <td class="text-right py-2 pr-3 ${r.textColor} font-medium">${r.co2_kg >= 1 ? r.co2_kg.toFixed(2) : (r.co2_kg * 1000).toFixed(0) + ' g'}</td>
+      <td class="text-right py-2 pr-3 text-green-400">${treesNeeded >= 1 ? treesNeeded.toFixed(1) + '本' : (treesNeeded * 365).toFixed(0) + '日分'}</td>
+      <td class="text-right py-2 text-yellow-400">¥${Math.round(r.co2_kg / 1000 * 2000).toLocaleString()}</td>
+    </tr>`;
+  }).join('');
+
+  renderSavedRoutes();
+}
+
+function saveRoute() {
+  const dist = parseFloat(document.getElementById('distance').value) || 0;
+  const pax = parseInt(document.getElementById('passengers').value) || 1;
+  if (dist <= 0) { alert('計算してから保存してください'); return; }
+
+  const name = prompt('この区間の名前を入力してください（例: 東京→大阪）:', '区間 ' + (savedRoutes.length + 1));
+  if (name === null) return;
+
+  const selected = TRANSPORTS.filter(t => selectedTransports.has(t.id));
+  const multiplier = tripMode === 'round' ? 2 : 1;
+  const route = {
+    id: Date.now(),
+    name: name || '名無し区間',
+    dist: dist * multiplier,
+    pax,
+    tripMode,
+    transports: selected.map(t => ({
+      id: t.id, label: t.label, icon: t.icon, factor: t.factor,
+      co2_kg: t.factor * dist * multiplier * pax / 1000
+    }))
+  };
+  savedRoutes.push(route);
+  saveSaved();
+  renderSavedRoutes();
+}
+
+function deleteRoute(id) {
+  savedRoutes = savedRoutes.filter(r => r.id !== id);
+  saveSaved();
+  renderSavedRoutes();
+}
+
+function renderSavedRoutes() {
+  const container = document.getElementById('saved-routes');
+  if (savedRoutes.length === 0) {
+    container.innerHTML = '<p class="text-xs text-gray-600">保存した区間はありません</p>';
+    document.getElementById('saved-total').classList.add('hidden');
+    return;
+  }
+
+  container.innerHTML = savedRoutes.map(route => {
+    const minCo2 = Math.min(...route.transports.map(t => t.co2_kg));
+    const maxCo2 = Math.max(...route.transports.map(t => t.co2_kg));
+    return `<div class="bg-gray-900 rounded-lg p-3 flex justify-between items-start gap-3">
+      <div class="flex-1 min-w-0">
+        <div class="font-medium text-sm text-gray-200 truncate">${escapeHtml(route.name)}</div>
+        <div class="text-xs text-gray-500">${route.dist}km / ${route.pax}名 / ${route.tripMode === 'round' ? '往復' : '片道'}</div>
+        <div class="text-xs text-gray-400 mt-1 flex flex-wrap gap-2">
+          ${route.transports.map(t => `<span class="${t.co2_kg === minCo2 ? 'text-green-400' : t.co2_kg === maxCo2 ? 'text-red-400' : 'text-gray-400'}">${t.icon} ${(t.co2_kg >= 1 ? t.co2_kg.toFixed(1) : (t.co2_kg * 1000).toFixed(0) + 'g')}kg</span>`).join('')}
+        </div>
+      </div>
+      <button onclick="deleteRoute(${route.id})" class="text-gray-600 hover:text-red-400 text-sm transition shrink-0" aria-label="削除">✕</button>
+    </div>`;
+  }).join('');
+
+  // Total CO2 by transport across all saved routes
+  const totals = {};
+  savedRoutes.forEach(route => {
+    route.transports.forEach(t => {
+      totals[t.id] = (totals[t.id] || { label: t.label, icon: t.icon, co2: 0 });
+      totals[t.id].co2 += t.co2_kg;
+    });
+  });
+  const totalEl = document.getElementById('saved-total');
+  totalEl.classList.remove('hidden');
+  totalEl.innerHTML = '<div class="font-medium text-gray-300 mb-1">全区間 合計CO₂:</div>' +
+    Object.values(totals).sort((a,b)=>a.co2-b.co2).map(t =>
+      `<span class="mr-3">${t.icon} ${escapeHtml(t.label.replace('\n',' '))}: <span class="text-emerald-400">${t.co2.toFixed(2)} kg</span></span>`
+    ).join('');
+}
+
+loadSaved();
+initButtons();
+renderSavedRoutes();
+</script>
+</body>
+</html>
